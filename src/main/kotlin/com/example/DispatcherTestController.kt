@@ -7,10 +7,8 @@ import io.micronaut.scheduling.annotation.ExecuteOn
 import jakarta.inject.Named
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
-import kotlin.coroutines.coroutineContext
 
 @Controller("/admin/dispatcher-diagnostics")
 class DispatcherDiagnosticsController(
@@ -18,7 +16,32 @@ class DispatcherDiagnosticsController(
 ) {
 
     /**
-     * Test 1: Basic suspend function without @ExecuteOn
+     * Test 1 (BASELINE): Use Micronaut's IO executor directly as a CoroutineDispatcher
+     * This shows what the ACTUAL Micronaut IO threads look like
+     */
+    @Get("/micronaut-io-executor")
+    suspend fun micronautIoExecutor(): Map<String, Any> {
+        val micronautIoDispatcher = ioExecutor.asCoroutineDispatcher()
+        val threadsUsed = mutableSetOf<String>()
+
+        // Run 20 operations on Micronaut's actual IO executor
+        repeat(20) {
+            withContext(micronautIoDispatcher) {
+                threadsUsed.add(Thread.currentThread().name)
+                Thread.sleep(10)
+            }
+        }
+
+        return mapOf(
+            "sample_count" to 20,
+            "unique_threads" to threadsUsed.size,
+            "thread_names" to threadsUsed.sorted(),
+            "note" to "These are Micronaut's actual IO executor threads"
+        )
+    }
+
+    /**
+     * Test 2: Basic suspend function without @ExecuteOn
      * This matches the original issue in PageController
      */
     @Get("/suspend-without-execute-on")
@@ -43,7 +66,7 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 2: Suspend function with @ExecuteOn(TaskExecutors.IO)
+     * Test 3: Suspend function with @ExecuteOn(TaskExecutors.IO)
      */
     @Get("/suspend-with-execute-on-io")
     @ExecuteOn(TaskExecutors.IO)
@@ -68,59 +91,7 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 3: Suspend function with @ExecuteOn(TaskExecutors.BLOCKING)
-     */
-    @Get("/suspend-with-execute-on-blocking")
-    @ExecuteOn(TaskExecutors.BLOCKING)
-    suspend fun suspendWithExecuteOnBlocking(): Map<String, String> {
-        val beforeThread = Thread.currentThread().name
-        val beforeIsVirtual = Thread.currentThread().isVirtual
-
-        val insideResult = withContext(Dispatchers.IO) {
-            val insideThread = Thread.currentThread().name
-            val insideIsVirtual = Thread.currentThread().isVirtual
-            Thread.sleep(100)
-            mapOf(
-                "inside_thread" to insideThread,
-                "inside_is_virtual" to insideIsVirtual.toString()
-            )
-        }
-
-        return mapOf(
-            "before_thread" to beforeThread,
-            "before_is_virtual" to beforeIsVirtual.toString()
-        ) + insideResult
-    }
-
-    /**
-     * Test 4: Regular (non-suspend) function using runBlocking
-     * This matches getPageByIdSync from PageController
-     */
-    @Get("/sync-with-runblocking")
-    fun syncWithRunBlocking(): Map<String, String> {
-        val beforeThread = Thread.currentThread().name
-        val beforeIsVirtual = Thread.currentThread().isVirtual
-
-        val insideResult = runBlocking {
-            withContext(Dispatchers.IO) {
-                val insideThread = Thread.currentThread().name
-                val insideIsVirtual = Thread.currentThread().isVirtual
-                Thread.sleep(100)
-                mapOf(
-                    "inside_thread" to insideThread,
-                    "inside_is_virtual" to insideIsVirtual.toString()
-                )
-            }
-        }
-
-        return mapOf(
-            "before_thread" to beforeThread,
-            "before_is_virtual" to beforeIsVirtual.toString()
-        ) + insideResult
-    }
-
-    /**
-     * Test 5: Direct comparison - run same operations on Default vs IO
+     * Test 4: Direct comparison - Default vs IO dispatcher
      */
     @Get("/direct-comparison")
     suspend fun directComparison(): Map<String, Any> {
@@ -152,7 +123,7 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 6: Check if kotlinx.coroutines.io.parallelism has any effect
+     * Test 5: Check if kotlinx.coroutines.io.parallelism has any effect
      */
     @Get("/io-parallelism-check")
     suspend fun ioParallelismCheck(): Map<String, Any> {
@@ -178,156 +149,7 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 7: Comprehensive test of all dispatchers
-     */
-    @Get("/all-dispatchers")
-    suspend fun allDispatchers(): Map<String, Any> {
-        val results = mutableMapOf<String, Any>()
-
-        // Initial state
-        results["initial_thread"] = Thread.currentThread().name
-        results["initial_is_virtual"] = Thread.currentThread().isVirtual
-
-        // Test Dispatchers.IO
-        withContext(Dispatchers.IO) {
-            results["io_thread"] = Thread.currentThread().name
-            results["io_is_virtual"] = Thread.currentThread().isVirtual
-            results["io_dispatcher"] = Dispatchers.IO.toString()
-        }
-
-        // Test Dispatchers.Default
-        withContext(Dispatchers.Default) {
-            results["default_thread"] = Thread.currentThread().name
-            results["default_is_virtual"] = Thread.currentThread().isVirtual
-            results["default_dispatcher"] = Dispatchers.Default.toString()
-        }
-
-        // Test Dispatchers.Unconfined
-        withContext(Dispatchers.Unconfined) {
-            results["unconfined_thread"] = Thread.currentThread().name
-            results["unconfined_is_virtual"] = Thread.currentThread().isVirtual
-        }
-
-        // Check system properties
-        results["kotlinx_coroutines_io_parallelism"] =
-            System.getProperty("kotlinx.coroutines.io.parallelism") ?: "not set"
-        results["java_version"] = System.getProperty("java.version") ?: "unknown"
-
-        return results
-    }
-
-    /**
-     * Test 7: Check coroutine context details
-     */
-    @Get("/coroutine-context")
-    suspend fun coroutineContextTest(): Map<String, String> {
-        val beforeContext = coroutineContext.toString()
-        val beforeThread = Thread.currentThread().name
-
-        val afterMap = withContext(Dispatchers.IO) {
-            val insideContext = coroutineContext.toString()
-            val insideThread = Thread.currentThread().name
-            val contextChanged = (beforeContext != insideContext)
-
-            mapOf(
-                "inside_context" to insideContext,
-                "inside_thread" to insideThread,
-                "context_changed" to contextChanged.toString()
-            )
-        }
-
-        return mapOf(
-            "before_context" to beforeContext,
-            "before_thread" to beforeThread
-        ) + afterMap
-    }
-
-    /**
-     * Test 8: Multiple sequential withContext calls
-     */
-    @Get("/sequential-switches")
-    suspend fun sequentialSwitches(): List<Map<String, String>> {
-        val results = mutableListOf<Map<String, String>>()
-
-        results.add(mapOf(
-            "step" to "1_initial",
-            "thread" to Thread.currentThread().name,
-            "is_virtual" to Thread.currentThread().isVirtual.toString()
-        ))
-
-        withContext(Dispatchers.IO) {
-            results.add(mapOf(
-                "step" to "2_io",
-                "thread" to Thread.currentThread().name,
-                "is_virtual" to Thread.currentThread().isVirtual.toString()
-            ))
-        }
-
-        withContext(Dispatchers.Default) {
-            results.add(mapOf(
-                "step" to "3_default",
-                "thread" to Thread.currentThread().name,
-                "is_virtual" to Thread.currentThread().isVirtual.toString()
-            ))
-        }
-
-        withContext(Dispatchers.IO) {
-            results.add(mapOf(
-                "step" to "4_io_again",
-                "thread" to Thread.currentThread().name,
-                "is_virtual" to Thread.currentThread().isVirtual.toString()
-            ))
-        }
-
-        return results
-    }
-
-    /**
-     * Test 9: Check if Dispatchers.IO is backed by virtual threads
-     */
-    @Get("/io-thread-pool-type")
-    suspend fun ioThreadPoolType(): Map<String, Any> {
-        val samples = mutableListOf<String>()
-
-        repeat(10) {
-            withContext(Dispatchers.IO) {
-                samples.add(Thread.currentThread().name)
-                Thread.sleep(10)
-            }
-        }
-
-        val uniqueThreads = samples.distinct()
-        val allVirtual = samples.all { threadName ->
-            // Try to parse if it's a virtual thread name pattern
-            threadName.contains("virtual") || threadName.startsWith("VirtualThread")
-        }
-
-        return mapOf(
-            "sample_count" to 10,
-            "unique_threads" to uniqueThreads.size,
-            "thread_names" to uniqueThreads,
-            "appears_virtual" to allVirtual
-        )
-    }
-
-    /**
-     * Test 10: System configuration dump
-     */
-    @Get("/system-config")
-    fun systemConfig(): Map<String, String> {
-        return mapOf(
-            "java.version" to (System.getProperty("java.version") ?: "unknown"),
-            "java.vm.name" to (System.getProperty("java.vm.name") ?: "unknown"),
-            "kotlinx.coroutines.io.parallelism" to (System.getProperty("kotlinx.coroutines.io.parallelism") ?: "not set"),
-            "kotlinx.coroutines.scheduler.core.pool.size" to (System.getProperty("kotlinx.coroutines.scheduler.core.pool.size") ?: "not set"),
-            "available_processors" to Runtime.getRuntime().availableProcessors().toString(),
-            "current_thread" to Thread.currentThread().name,
-            "current_thread_is_virtual" to Thread.currentThread().isVirtual.toString()
-        )
-    }
-
-    /**
-     * Test 11: Heavy parallel IO test to see if we can exhaust the pool
+     * Test 6: Concurrent blocking operations test
      */
     @Get("/stress-io-pool")
     suspend fun stressIoPool(): Map<String, Any> {
@@ -361,27 +183,18 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 12: Use Micronaut's IO executor directly as a CoroutineDispatcher
-     * This shows what the ACTUAL Micronaut IO threads look like
+     * Test 7: System configuration
      */
-    @Get("/micronaut-io-executor")
-    suspend fun micronautIoExecutor(): Map<String, Any> {
-        val micronautIoDispatcher = ioExecutor.asCoroutineDispatcher()
-        val threadsUsed = mutableSetOf<String>()
-
-        // Run 20 operations on Micronaut's actual IO executor
-        repeat(20) {
-            withContext(micronautIoDispatcher) {
-                threadsUsed.add(Thread.currentThread().name)
-                Thread.sleep(10)
-            }
-        }
-
+    @Get("/system-config")
+    fun systemConfig(): Map<String, String> {
         return mapOf(
-            "sample_count" to 20,
-            "unique_threads" to threadsUsed.size,
-            "thread_names" to threadsUsed.sorted(),
-            "note" to "These are Micronaut's actual IO executor threads"
+            "java.version" to (System.getProperty("java.version") ?: "unknown"),
+            "java.vm.name" to (System.getProperty("java.vm.name") ?: "unknown"),
+            "kotlinx.coroutines.io.parallelism" to (System.getProperty("kotlinx.coroutines.io.parallelism") ?: "not set"),
+            "kotlinx.coroutines.scheduler.core.pool.size" to (System.getProperty("kotlinx.coroutines.scheduler.core.pool.size") ?: "not set"),
+            "available_processors" to Runtime.getRuntime().availableProcessors().toString(),
+            "current_thread" to Thread.currentThread().name,
+            "current_thread_is_virtual" to Thread.currentThread().isVirtual.toString()
         )
     }
 }
