@@ -1,0 +1,1 @@
+rootProject.name = "micronaut-coroutines-io-bug"

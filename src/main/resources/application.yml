@@ -1,0 +1,13 @@
+micronaut:
+  application:
+    name: coroutines-io-bug
+  server:
+    port: 8080
+    thread-selection: BLOCKING
+  executors:
+    io:
+      type: fixed
+      nThreads: 150
+    blocking:
+      type: fixed
+      nThreads: 150
