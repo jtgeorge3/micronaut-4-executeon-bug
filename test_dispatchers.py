@@ -85,19 +85,13 @@ def test_all_endpoints(host, port):
     print(f"Timestamp: {datetime.now().isoformat()}\n")
 
     tests = [
-        ("suspend-without-execute-on", "Test 1: Suspend function without @ExecuteOn"),
-        ("suspend-with-execute-on-io", "Test 2: Suspend with @ExecuteOn(IO)"),
-        ("suspend-with-execute-on-blocking", "Test 3: Suspend with @ExecuteOn(BLOCKING)"),
-        ("sync-with-runblocking", "Test 4: Non-suspend using runBlocking"),
-        ("direct-comparison", "Test 5: Direct comparison Default vs IO"),
-        ("io-parallelism-check", "Test 6: IO parallelism configuration check"),
-        ("all-dispatchers", "Test 7: All dispatchers comprehensive test"),
-        ("coroutine-context", "Test 8: Coroutine context details"),
-        ("sequential-switches", "Test 9: Multiple sequential withContext calls"),
-        ("io-thread-pool-type", "Test 10: IO thread pool type check"),
-        ("system-config", "Test 11: System configuration"),
-        ("stress-io-pool", "Test 12: Stress test"),
-        ("micronaut-io-executor", "Test 13: Micronaut IO executor (BASELINE)"),
+        ("micronaut-io-executor", "Test 1: BASELINE - Micronaut IO executor"),
+        ("suspend-without-execute-on", "Test 2: Suspend without @ExecuteOn"),
+        ("suspend-with-execute-on-io", "Test 3: Suspend with @ExecuteOn(IO)"),
+        ("direct-comparison", "Test 4: Default vs IO dispatcher comparison"),
+        ("io-parallelism-check", "Test 5: IO parallelism property test"),
+        ("stress-io-pool", "Test 6: Concurrent blocking operations test"),
+        ("system-config", "Test 7: System configuration"),
     ]
 
     results = {}
@@ -114,29 +108,17 @@ def test_all_endpoints(host, port):
             continue
 
         # Analyze specific tests
-        if endpoint == "suspend-without-execute-on":
-            print_result("Before thread", data.get("before_thread", ""))
-            print_result("Before is virtual", data.get("before_is_virtual", ""))
-            print_result("Inside thread", data.get("inside_thread", ""))
-            print_result("Inside is virtual", data.get("inside_is_virtual", ""))
+        if endpoint == "micronaut-io-executor":
+            print_result("Sample count", data.get("sample_count", ""))
+            print_result("Unique threads", data.get("unique_threads", ""))
+            if data.get("thread_names"):
+                names = data["thread_names"]
+                print_result("Thread names", ", ".join(names[:3]) + ("..." if len(names) > 3 else ""))
+            print_result("Note", data.get("note", ""))
 
-        elif endpoint == "suspend-with-execute-on-io":
+        elif endpoint in ["suspend-without-execute-on", "suspend-with-execute-on-io"]:
             print_result("Before thread", data.get("before_thread", ""))
-            print_result("Before is virtual", data.get("before_is_virtual", ""))
             print_result("Inside thread", data.get("inside_thread", ""))
-            print_result("Inside is virtual", data.get("inside_is_virtual", ""))
-
-        elif endpoint == "suspend-with-execute-on-blocking":
-            print_result("Before thread", data.get("before_thread", ""))
-            print_result("Before is virtual", data.get("before_is_virtual", ""))
-            print_result("Inside thread", data.get("inside_thread", ""))
-            print_result("Inside is virtual", data.get("inside_is_virtual", ""))
-
-        elif endpoint == "sync-with-runblocking":
-            print_result("Before thread", data.get("before_thread", ""))
-            print_result("Before is virtual", data.get("before_is_virtual", ""))
-            print_result("Inside thread", data.get("inside_thread", ""))
-            print_result("Inside is virtual", data.get("inside_is_virtual", ""))
 
         elif endpoint == "direct-comparison":
             print_result("Default threads", data.get("default_unique_threads", ""))
@@ -154,51 +136,10 @@ def test_all_endpoints(host, port):
                 print_result("Thread samples", ", ".join(data["thread_samples"][:3]) + "...")
 
         elif endpoint == "stress-io-pool":
-            total = data.get("total_operations", 0)
-            unique = data.get("unique_threads_used", 0)
+            print_result("Total operations", data.get("total_operations", 0))
+            print_result("Unique threads used", data.get("unique_threads_used", 0))
             threads = data.get("all_threads", [])
-
-            print_result("Total operations", total)
-            print_result("Unique threads used", unique)
-            print_result("Thread names", ", ".join(threads[:5]) + ("..." if len(threads) > 5 else ""))
-
-        elif endpoint == "all-dispatchers":
-            print_result("Initial thread", data.get("initial_thread", ""))
-            print_result("IO dispatcher thread", data.get("io_thread", ""))
-            print_result("Default dispatcher thread", data.get("default_thread", ""))
-            print_result("Unconfined dispatcher thread", data.get("unconfined_thread", ""))
-            print_result("IO parallelism setting", data.get("kotlinx_coroutines_io_parallelism", ""))
-
-        elif endpoint == "coroutine-context":
-            print_result("Before thread", data.get("before_thread", ""))
-            print_result("Inside thread", data.get("inside_thread", ""))
-            print_result("Context changed", data.get("context_changed", ""))
-
-        elif endpoint == "sequential-switches":
-            if isinstance(data, list):
-                for step_data in data:
-                    step = step_data.get("step", "")
-                    thread = step_data.get("thread", "")
-                    is_virtual = step_data.get("is_virtual", "")
-                    print_result(f"Step {step}", f"{thread} (virtual={is_virtual})")
-            else:
-                print_json_pretty(data)
-
-        elif endpoint == "io-thread-pool-type":
-            print_result("Sample count", data.get("sample_count", ""))
-            print_result("Unique threads", data.get("unique_threads", ""))
-            print_result("Appears virtual", data.get("appears_virtual", ""))
-            if data.get("thread_names"):
-                names = data["thread_names"]
-                print_result("Thread names", ", ".join(names[:3]) + ("..." if len(names) > 3 else ""))
-
-        elif endpoint == "micronaut-io-executor":
-            print_result("Sample count", data.get("sample_count", ""))
-            print_result("Unique threads", data.get("unique_threads", ""))
-            if data.get("thread_names"):
-                names = data["thread_names"]
-                print_result("Thread names", ", ".join(names[:3]) + ("..." if len(names) > 3 else ""))
-            print_result("Note", data.get("note", ""))
+            print_result("Thread names", ", ".join(threads[:3]) + ("..." if len(threads) > 3 else ""))
 
         else:
             # For other tests, just show the raw data
