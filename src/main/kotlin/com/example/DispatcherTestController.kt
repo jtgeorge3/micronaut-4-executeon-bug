@@ -36,7 +36,8 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 2 (BASELINE): Using Micronaut's IO executor directly - show what the IO pool looks like
+     * Test 2 (BASELINE): Manually inject and use Micronaut's IO executor
+     * Demonstrates the correct approach for using the IO thread pool
      */
     @Get("/proper-micronaut-io")
     suspend fun properMicronautIo(): Map<String, String> {
@@ -70,8 +71,8 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 3 (BASELINE): Use Micronaut's IO executor directly as a CoroutineDispatcher
-     * This shows what the ACTUAL Micronaut IO threads look like
+     * Test 3 (BASELINE): Inspect Micronaut's IO executor thread pool
+     * Shows thread naming and pool size when using the IO executor
      */
     @Get("/micronaut-io-executor")
     suspend fun micronautIoExecutor(): Map<String, Any> {
@@ -97,8 +98,8 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 4: Basic suspend function without @ExecuteOn
-     * This matches the original issue in PageController
+     * Test 4: Suspend function without @ExecuteOn annotation
+     * Shows thread behavior when no explicit executor is specified
      */
     @Get("/suspend-without-execute-on")
     suspend fun suspendWithoutExecuteOn(): Map<String, String> {
@@ -123,12 +124,12 @@ class DispatcherDiagnosticsController(
     }
 
     /**
-     * Test 5a: Does @ExecuteOn work at all? (without withContext)
+     * Test 5a: Suspend function with @ExecuteOn annotation only
+     * Tests whether @ExecuteOn moves execution to the IO executor pool
      */
     @Get("/execute-on-only")
     @ExecuteOn(TaskExecutors.IO)
     suspend fun executeOnOnly(): Map<String, String> {
-        // Don't use withContext - just check if @ExecuteOn puts us on io-executor
         val threadName = Thread.currentThread().name
         val isVirtual = Thread.currentThread().isVirtual
         Thread.sleep(100)
@@ -136,16 +137,17 @@ class DispatcherDiagnosticsController(
         return mapOf(
             "thread" to threadName,
             "is_virtual" to isVirtual.toString(),
-            "note" to "If @ExecuteOn works, should be on io-executor-thread-X"
+            "note" to "Expected: io-executor-thread-X"
         )
     }
 
     /**
-     * Test 5b: @ExecuteOn + withContext(Dispatchers.IO)
+     * Test 5b: Suspend function with @ExecuteOn and withContext(Dispatchers.IO)
+     * Tests interaction between @ExecuteOn and Kotlin's Dispatchers.IO
      */
     @Get("/execute-on-with-dispatchers-io")
     @ExecuteOn(TaskExecutors.IO)
-    suspend fun executeOnWithMicronautIO(): Map<String, String> {
+    suspend fun executeOnWithDispatchersIO(): Map<String, String> {
         val beforeThread = Thread.currentThread().name
         val beforeIsVirtual = Thread.currentThread().isVirtual
 
@@ -162,69 +164,62 @@ class DispatcherDiagnosticsController(
         return mapOf(
             "before_thread" to beforeThread,
             "before_is_virtual" to beforeIsVirtual.toString(),
-            "note" to "Shows if withContext overrides @ExecuteOn"
+            "note" to "Shows thread pool when combining @ExecuteOn with withContext"
         ) + insideResult
     }
 
     /**
-     * Test 6 (LOAD TEST): Single blocking operation WITHOUT @ExecuteOn
-     * Used by Python load tester to make 100 concurrent requests
+     * Test 6 (LOAD TEST): Suspend function with blocking operation, no @ExecuteOn
+     * Endpoint accepts 100 concurrent requests to test thread pool behavior
      */
     @Get("/load-test-no-execute-on")
     suspend fun loadTestNoExecuteOn(): Map<String, String> {
         val threadName = Thread.currentThread().name
         val isVirtual = Thread.currentThread().isVirtual
-
-        // Simulate blocking I/O (JDBC query, file read, etc.)
         Thread.sleep(1000)
 
         return mapOf(
             "thread" to threadName,
             "is_virtual" to isVirtual.toString(),
             "blocked_for_ms" to "1000",
-            "note" to "Single blocking operation to test if event loop is blocked"
+            "note" to "Suspend function without @ExecuteOn annotation"
         )
     }
 
     /**
-     * Test 7 (LOAD TEST): Single blocking operation WITH @ExecuteOn
-     * Used by Python load tester to make 100 concurrent requests
+     * Test 7 (LOAD TEST): Suspend function with blocking operation and @ExecuteOn
+     * Endpoint accepts 100 concurrent requests to test @ExecuteOn effectiveness
      */
     @Get("/load-test-with-execute-on")
     @ExecuteOn(TaskExecutors.IO)
     suspend fun loadTestWithExecuteOn(): Map<String, String> {
         val threadName = Thread.currentThread().name
         val isVirtual = Thread.currentThread().isVirtual
-
-        // Simulate blocking I/O (JDBC query, file read, etc.)
         Thread.sleep(1000)
 
         return mapOf(
             "thread" to threadName,
             "is_virtual" to isVirtual.toString(),
             "blocked_for_ms" to "1000",
-            "note" to "Single blocking operation with @ExecuteOn to test protection"
+            "note" to "Suspend function with @ExecuteOn(TaskExecutors.IO)"
         )
     }
 
     /**
-     * Test 8 (LOAD TEST): Single blocking operation - NON-suspend, NO @ExecuteOn
-     * Should use Micronaut's blocking pool by default
-     * Used by Python load tester to make 100 concurrent requests
+     * Test 8 (LOAD TEST): Regular function with blocking operation, no @ExecuteOn
+     * Tests whether non-suspend functions correctly use the blocking pool
      */
     @Get("/load-test-blocking-endpoint")
     fun loadTestBlockingEndpoint(): Map<String, String> {
         val threadName = Thread.currentThread().name
         val isVirtual = Thread.currentThread().isVirtual
-
-        // Simulate blocking I/O (JDBC query, file read, etc.)
         Thread.sleep(1000)
 
         return mapOf(
             "thread" to threadName,
             "is_virtual" to isVirtual.toString(),
             "blocked_for_ms" to "1000",
-            "note" to "Non-suspend endpoint - should use blocking pool by default"
+            "note" to "Regular (non-suspend) function without @ExecuteOn"
         )
     }
 }

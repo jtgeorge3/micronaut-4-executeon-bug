@@ -8,3 +8,17 @@ build/
 .DS_Store
 out/
 .gradletasknamecache
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+
+# Test outputs
+test_results.json
+results.json
