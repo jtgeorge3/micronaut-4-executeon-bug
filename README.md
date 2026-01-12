@@ -1,14 +1,14 @@
-# Micronaut 4 @ExecuteOn Bug with Suspend Functions
+# Micronaut 3 @ExecuteOn Behavior with Suspend Functions
 
 ## Problem Summary
 
-In Micronaut 4.10.6, the `@ExecuteOn` annotation is ignored when applied to suspend functions. This prevents developers from declaratively specifying which thread pool should handle blocking operations in Kotlin coroutines.
+Testing whether the `@ExecuteOn` annotation works with suspend functions in Micronaut 3.7.3. This provides a baseline comparison to understand behavior changes between Micronaut 3 and Micronaut 4.
 
 ## Environment
 
-- **Micronaut**: 4.10.6
-- **Kotlin**: 2.1.10
-- **Kotlin Coroutines**: 1.10.2
+- **Micronaut**: 3.7.3
+- **Kotlin**: 2.1.0
+- **Kotlin Coroutines**: 1.6.4
 - **Java**: 21 (with virtual threads)
 - **Configuration**: `micronaut.server.thread-selection: BLOCKING`
 
@@ -114,16 +114,6 @@ curl http://localhost:8080/admin/dispatcher-diagnostics/execute-on-with-dispatch
 curl http://localhost:8080/admin/dispatcher-diagnostics/system-config
 ```
 
-## Expected Behavior
+## Purpose
 
-When a suspend function is annotated with `@ExecuteOn(TaskExecutors.IO)`, it should:
-1. Execute on threads from the IO executor pool
-2. Use the configured `nThreads` count
-3. Keep blocking operations off the event loop
-
-## Actual Behavior
-
-Suspend functions with `@ExecuteOn`:
-1. Remain on event loop threads (`default-eventLoopGroup-X`)
-2. Ignore the annotation completely
-3. Behave identically to suspend functions without the annotation
+This test suite measures how Micronaut 3.7.3 handles `@ExecuteOn` annotations on suspend functions. The results provide a baseline for comparison with Micronaut 4 behavior.
