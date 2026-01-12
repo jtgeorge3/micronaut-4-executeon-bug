@@ -7,7 +7,7 @@ micronaut:
   executors:
     io:
       type: fixed
-      nThreads: 150
+      nThreads: 1
     blocking:
       type: fixed
-      nThreads: 150
+      nThreads: 1

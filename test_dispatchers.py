@@ -87,11 +87,17 @@ def test_all_endpoints(host, port):
     tests = [
         ("micronaut-io-executor", "Test 1: BASELINE - Micronaut IO executor"),
         ("suspend-without-execute-on", "Test 2: Suspend without @ExecuteOn"),
-        ("suspend-with-execute-on-io", "Test 3: Suspend with @ExecuteOn(IO)"),
-        ("direct-comparison", "Test 4: Default vs IO dispatcher comparison"),
+        ("execute-on-only", "Test 3a: @ExecuteOn(IO) only (no withContext)"),
+        ("execute-on-with-dispatcher-io", "Test 3b: @ExecuteOn(IO) + withContext"),
+        ("direct-comparison", "Test 4: Default vs IO (concurrent async)"),
         ("io-parallelism-check", "Test 5: IO parallelism property test"),
-        ("stress-io-pool", "Test 6: Concurrent blocking operations test"),
-        ("system-config", "Test 7: System configuration"),
+        ("stress-io-pool", "Test 6: Stress test (Dispatchers.IO)"),
+        ("vanilla-kotlin-baseline", "Test 7: BASELINE - Vanilla Kotlin (runBlocking)"),
+        ("execute-on-with-blocking", "Test 8a: @ExecuteOn(IO) with blocking operations"),
+        ("naive-suspend-blocking", "Test 8b: THE PROBLEM - Naive suspend + blocking"),
+        ("proper-micronaut-io", "Test 9: THE SOLUTION - Micronaut IO executor"),
+        ("vanilla-kotlin-stress", "Test 10: Vanilla Kotlin stress test"),
+        ("system-config", "Test 11: System configuration"),
     ]
 
     results = {}
@@ -109,6 +115,7 @@ def test_all_endpoints(host, port):
 
         # Analyze specific tests
         if endpoint == "micronaut-io-executor":
+            print_result("Executor class", data.get("executor_class", ""))
             print_result("Sample count", data.get("sample_count", ""))
             print_result("Unique threads", data.get("unique_threads", ""))
             if data.get("thread_names"):
@@ -116,17 +123,29 @@ def test_all_endpoints(host, port):
                 print_result("Thread names", ", ".join(names[:3]) + ("..." if len(names) > 3 else ""))
             print_result("Note", data.get("note", ""))
 
-        elif endpoint in ["suspend-without-execute-on", "suspend-with-execute-on-io"]:
+        elif endpoint == "suspend-without-execute-on":
             print_result("Before thread", data.get("before_thread", ""))
             print_result("Inside thread", data.get("inside_thread", ""))
 
+        elif endpoint == "execute-on-only":
+            print_result("Thread", data.get("thread", ""))
+            print_result("Note", data.get("note", ""))
+
+        elif endpoint == "execute-on-with-dispatcher-io":
+            print_result("Before thread", data.get("before_thread", ""))
+            print_result("Inside thread", data.get("inside_thread", ""))
+            print_result("Note", data.get("note", ""))
+
         elif endpoint == "direct-comparison":
-            print_result("Default threads", data.get("default_unique_threads", ""))
-            print_result("IO threads", data.get("io_unique_threads", ""))
+            print_result("Default pattern", data.get("default_pattern", ""))
+            print_result("IO pattern", data.get("io_pattern", ""))
+            print_result("Same pool", data.get("same_pool", ""))
+            print_result("Shared threads", data.get("shared_thread_count", "0"))
+            print_result("Conclusion", data.get("conclusion", ""))
             if data.get("default_samples"):
-                print_result("Default samples", ", ".join(data["default_samples"][:3]) + "...")
+                print_result("Default samples", data["default_samples"])
             if data.get("io_samples"):
-                print_result("IO samples", ", ".join(data["io_samples"][:3]) + "...")
+                print_result("IO samples", data["io_samples"])
 
         elif endpoint == "io-parallelism-check":
             print_result("io.parallelism property", data.get("io_parallelism_property", "not set"))
@@ -137,9 +156,68 @@ def test_all_endpoints(host, port):
 
         elif endpoint == "stress-io-pool":
             print_result("Total operations", data.get("total_operations", 0))
+            print_result("Time (ms)", data.get("time_ms", "unknown"))
             print_result("Unique threads used", data.get("unique_threads_used", 0))
-            threads = data.get("all_threads", [])
-            print_result("Thread names", ", ".join(threads[:3]) + ("..." if len(threads) > 3 else ""))
+            print_result("Note", data.get("note", ""))
+            all_threads = data.get("all_threads", "")
+            if all_threads:
+                thread_list = all_threads.split(", ")
+                print_result("Thread names", ", ".join(thread_list[:3]) + ("..." if len(thread_list) > 3 else ""))
+
+        elif endpoint == "vanilla-kotlin-baseline":
+            print_result("Note", data.get("note", ""))
+            print_result("Default pattern", data.get("default_pattern", ""))
+            print_result("IO pattern", data.get("io_pattern", ""))
+            print_result("Same pool", data.get("same_pool", ""))
+            print_result("Conclusion", data.get("conclusion", ""))
+            if data.get("default_samples"):
+                print_result("Default samples", data["default_samples"])
+            if data.get("io_samples"):
+                print_result("IO samples", data["io_samples"])
+
+        elif endpoint == "execute-on-with-blocking":
+            print_result("Note", data.get("note", ""))
+            print_result("Start thread", data.get("start_thread", ""))
+            print_result("Total operations", data.get("total_operations", 0))
+            print_result("Time (ms)", data.get("time_ms", "unknown"))
+            print_result("Unique threads used", data.get("unique_threads_used", 0))
+            print_result("Blocked event loop?", data.get("blocked_event_loop", ""))
+            verdict = data.get("verdict", "")
+            if "DANGER" in verdict:
+                print_result("VERDICT", verdict, is_error=True)
+            elif "SAFE" in verdict:
+                print_result("VERDICT", verdict)
+            else:
+                print_result("VERDICT", verdict)
+
+        elif endpoint == "naive-suspend-blocking":
+            print_result("Note", data.get("note", ""))
+            print_result("Total operations", data.get("total_operations", 0))
+            print_result("Time (ms)", data.get("time_ms", "unknown"))
+            print_result("Unique threads used", data.get("unique_threads_used", 0))
+            print_result("Thread pattern", data.get("thread_pattern", ""))
+            warning = data.get("warning", "")
+            if "BLOCKING" in warning:
+                print_result("WARNING", warning, is_error=True)
+            else:
+                print_result("Result", warning)
+
+        elif endpoint == "proper-micronaut-io":
+            print_result("Note", data.get("note", ""))
+            print_result("Total operations", data.get("total_operations", 0))
+            print_result("Time (ms)", data.get("time_ms", "unknown"))
+            print_result("Unique threads used", data.get("unique_threads_used", 0))
+            print_result("Thread pattern", data.get("thread_pattern", ""))
+            print_result("Success", data.get("success", ""))
+
+        elif endpoint == "vanilla-kotlin-stress":
+            print_result("Note", data.get("note", ""))
+            print_result("Total operations", data.get("total_operations", 0))
+            print_result("Time (ms)", data.get("time_ms", "unknown"))
+            print_result("Unique threads used", data.get("unique_threads_used", 0))
+            print_result("Thread pattern", data.get("thread_pattern", ""))
+            if data.get("all_threads"):
+                print_result("Thread samples", data["all_threads"])
 
         else:
             # For other tests, just show the raw data
@@ -157,12 +235,30 @@ def generate_summary(results):
     print(f"{Colors.BOLD}withContext(Dispatchers.IO) thread name:{Colors.ENDC}")
     print(f"  {test1.get('inside_thread', 'unknown')}")
 
-    # Test 3: Direct comparison
+    # Test 3a: Does @ExecuteOn work?
+    test3a = results.get("execute-on-only", {})
+    if test3a:
+        print(f"\n{Colors.BOLD}@ExecuteOn(IO) without withContext:{Colors.ENDC}")
+        print(f"  Thread: {test3a.get('thread', 'unknown')}")
+
+    # Test 3b: @ExecuteOn + withContext
+    test3b = results.get("execute-on-with-dispatcher-io", {})
+    if test3b:
+        print(f"\n{Colors.BOLD}@ExecuteOn(IO) + withContext(Dispatchers.IO):{Colors.ENDC}")
+        print(f"  Before: {test3b.get('before_thread', 'unknown')}")
+        print(f"  Inside: {test3b.get('inside_thread', 'unknown')}")
+
+    # Test 4: Direct comparison
     comparison = results.get("direct-comparison", {})
     if comparison:
         print(f"\n{Colors.BOLD}Direct comparison (10 operations each):{Colors.ENDC}")
-        print(f"  Default unique threads: {comparison.get('default_unique_threads', 'unknown')}")
-        print(f"  IO unique threads: {comparison.get('io_unique_threads', 'unknown')}")
+        print(f"  Default pattern: {comparison.get('default_pattern', 'unknown')}")
+        print(f"  IO pattern: {comparison.get('io_pattern', 'unknown')}")
+        print(f"  Same pool: {comparison.get('same_pool', 'unknown')}")
+        shared_count = comparison.get("shared_thread_count", "0")
+        if int(shared_count) > 0:
+            print(f"  Shared threads: {shared_count} threads overlap")
+        print(f"  Conclusion: {comparison.get('conclusion', 'unknown')}")
 
     # Test 4: IO parallelism check
     parallelism_check = results.get("io-parallelism-check", {})
@@ -172,23 +268,41 @@ def generate_summary(results):
         print(f"  Expected threads: {parallelism_check.get('expected_threads', 'unknown')}")
         print(f"  Actual threads: {parallelism_check.get('actual_unique_threads', 'unknown')}")
 
-    # Test 7: Stress test results
+    # Test 6: Micronaut stress test results
     stress_test = results.get("stress-io-pool", {})
-    unique_threads = stress_test.get("unique_threads_used", 0)
-    all_threads = stress_test.get("all_threads", [])
-    print(f"\n{Colors.BOLD}Stress test (100 concurrent operations):{Colors.ENDC}")
-    print(f"  Unique threads: {unique_threads}")
+    print(f"\n{Colors.BOLD}Micronaut Stress Test (100 concurrent operations with async):{Colors.ENDC}")
+    print(f"  Time: {stress_test.get('time_ms', 'unknown')} ms")
+    print(f"  Unique threads: {stress_test.get('unique_threads_used', 'unknown')}")
+    all_threads = stress_test.get("all_threads", "")
     if all_threads:
-        print(f"  Thread names: {', '.join(all_threads[:3])}...")
+        thread_list = all_threads.split(", ")
+        print(f"  Thread names: {', '.join(thread_list[:3])}...")
+
+    # Test 8: Vanilla Kotlin stress test results
+    vanilla_stress = results.get("vanilla-kotlin-stress", {})
+    if vanilla_stress:
+        print(f"\n{Colors.BOLD}Vanilla Kotlin Stress Test (100 concurrent operations with async):{Colors.ENDC}")
+        print(f"  Time: {vanilla_stress.get('time_ms', 'unknown')} ms")
+        print(f"  Unique threads: {vanilla_stress.get('unique_threads_used', 'unknown')}")
+        print(f"  Thread pattern: {vanilla_stress.get('thread_pattern', 'unknown')}")
 
     # Baseline: Micronaut IO executor
     micronaut_io = results.get("micronaut-io-executor", {})
     if micronaut_io:
         mn_threads = micronaut_io.get("thread_names", [])
         print(f"\n{Colors.BOLD}BASELINE - Micronaut IO executor (20 operations):{Colors.ENDC}")
+        print(f"  Executor class: {micronaut_io.get('executor_class', 'unknown')}")
         print(f"  Unique threads: {micronaut_io.get('unique_threads', 'unknown')}")
         if mn_threads:
             print(f"  Thread names: {', '.join(mn_threads[:3])}...")
+
+    # Baseline: Vanilla Kotlin
+    vanilla = results.get("vanilla-kotlin-baseline", {})
+    if vanilla:
+        print(f"\n{Colors.BOLD}BASELINE - Vanilla Kotlin (runBlocking):{Colors.ENDC}")
+        print(f"  Default pattern: {vanilla.get('default_pattern', 'unknown')}")
+        print(f"  IO pattern: {vanilla.get('io_pattern', 'unknown')}")
+        print(f"  Conclusion: {vanilla.get('conclusion', 'unknown')}")
 
     # Configuration
     all_dispatchers = results.get("all-dispatchers", {})
