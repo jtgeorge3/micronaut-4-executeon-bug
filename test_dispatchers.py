@@ -60,7 +60,7 @@ async def fetch_endpoint_async(session, url):
             data = await response.text()
             return json.loads(data)
     except Exception as e:
-        return {"error": str(e)}
+        return {"error": str(e), "error_type": type(e).__name__}
 
 
 async def load_test(base_url, endpoint, num_requests=100):
@@ -87,9 +87,15 @@ async def load_test(base_url, endpoint, num_requests=100):
     # Analyze results
     threads_seen = set()
     errors = 0
+    error_samples = []
     for result in results:
         if "error" in result:
             errors += 1
+            if len(error_samples) < 3:
+                error_samples.append({
+                    "type": result.get("error_type", "unknown"),
+                    "message": result.get("error", "")[:100]
+                })
         elif "thread" in result:
             threads_seen.add(result["thread"])
 
@@ -100,6 +106,7 @@ async def load_test(base_url, endpoint, num_requests=100):
         "elapsed_ms": elapsed_ms,
         "threads_used": len(threads_seen),
         "thread_samples": sorted(list(threads_seen))[:5],
+        "error_samples": error_samples,
         "expected_time_if_parallel": "~1000ms (all requests run concurrently)",
         "expected_time_if_blocked": f"~{num_requests * 1000}ms (requests queue sequentially)"
     }
@@ -216,8 +223,9 @@ async def test_load_endpoints(host, port):
     print(f"If blocked/queued: ~100000ms total\n")
 
     load_tests = [
-        ("load-test-no-execute-on", "Test 6 (LOAD TEST): WITHOUT @ExecuteOn"),
-        ("load-test-with-execute-on", "Test 7 (LOAD TEST): WITH @ExecuteOn"),
+        ("load-test-no-execute-on", "Test 6 (LOAD TEST): suspend WITHOUT @ExecuteOn"),
+        ("load-test-with-execute-on", "Test 7 (LOAD TEST): suspend WITH @ExecuteOn"),
+        ("load-test-blocking-endpoint", "Test 8 (LOAD TEST): NON-suspend, NO @ExecuteOn (blocking pool)"),
     ]
 
     results = {}
@@ -242,7 +250,15 @@ async def test_load_endpoints(host, port):
 
         print_result("Total requests", total)
         print_result("Successful", data.get("successful_requests", 0))
-        print_result("Errors", errors)
+        if errors > 0:
+            print_result("Errors", errors, is_error=True)
+            error_samples = data.get("error_samples", [])
+            if error_samples:
+                print(f"\n{Colors.YELLOW}Error samples:{Colors.ENDC}")
+                for i, err in enumerate(error_samples, 1):
+                    print(f"  {i}. {err['type']}: {err['message']}")
+        else:
+            print_result("Errors", errors)
         print_result("Elapsed time (ms)", f"{elapsed:.1f}")
         print_result("Unique threads", threads)
 
@@ -302,14 +318,17 @@ def generate_summary(diagnostic_results, load_results):
     # Load test results
     test6 = load_results.get("load-test-no-execute-on", {})
     test7 = load_results.get("load-test-with-execute-on", {})
+    test8 = load_results.get("load-test-blocking-endpoint", {})
 
     print(f"\n{Colors.BOLD}Load Test Results (100 concurrent requests, 1000ms blocking each):{Colors.ENDC}")
 
     if test6:
         elapsed6 = test6.get('elapsed_ms', 0)
-        print(f"\n  Test 6 - WITHOUT @ExecuteOn:")
+        print(f"\n  Test 6 - suspend WITHOUT @ExecuteOn:")
         print(f"    Time: {elapsed6:.0f}ms")
         print(f"    Threads: {test6.get('threads_used', 'unknown')}")
+        if test6.get('thread_samples'):
+            print(f"    Thread sample: {test6['thread_samples'][0] if test6['thread_samples'] else 'unknown'}")
         if elapsed6 < 2000:
             print(f"    {Colors.GREEN}✓ PARALLEL - No event loop blocking{Colors.ENDC}")
         elif elapsed6 > 50000:
@@ -319,15 +338,31 @@ def generate_summary(diagnostic_results, load_results):
 
     if test7:
         elapsed7 = test7.get('elapsed_ms', 0)
-        print(f"\n  Test 7 - WITH @ExecuteOn:")
+        print(f"\n  Test 7 - suspend WITH @ExecuteOn:")
         print(f"    Time: {elapsed7:.0f}ms")
         print(f"    Threads: {test7.get('threads_used', 'unknown')}")
+        if test7.get('thread_samples'):
+            print(f"    Thread sample: {test7['thread_samples'][0] if test7['thread_samples'] else 'unknown'}")
         if elapsed7 < 2000:
             print(f"    {Colors.GREEN}✓ PARALLEL - Protected from blocking{Colors.ENDC}")
         elif elapsed7 > 50000:
             print(f"    {Colors.RED}✗ BLOCKED - @ExecuteOn didn't protect!{Colors.ENDC}")
         else:
             print(f"    {Colors.YELLOW}⚠ PARTIAL - Some queuing{Colors.ENDC}")
+
+    if test8:
+        elapsed8 = test8.get('elapsed_ms', 0)
+        print(f"\n  Test 8 - NON-suspend, NO @ExecuteOn (blocking pool):")
+        print(f"    Time: {elapsed8:.0f}ms")
+        print(f"    Threads: {test8.get('threads_used', 'unknown')}")
+        if test8.get('thread_samples'):
+            print(f"    Thread sample: {test8['thread_samples'][0] if test8['thread_samples'] else 'unknown'}")
+        if elapsed8 < 2000:
+            print(f"    {Colors.GREEN}✓ PARALLEL - Blocking pool works correctly{Colors.ENDC}")
+        elif elapsed8 > 50000:
+            print(f"    {Colors.RED}✗ BLOCKED - Blocking pool exhausted!{Colors.ENDC}")
+        else:
+            print(f"    {Colors.YELLOW}⚠ PARTIAL - Some queuing in blocking pool{Colors.ENDC}")
 
     print()
 

@@ -206,4 +206,25 @@ class DispatcherDiagnosticsController(
             "note" to "Single blocking operation with @ExecuteOn to test protection"
         )
     }
+
+    /**
+     * Test 8 (LOAD TEST): Single blocking operation - NON-suspend, NO @ExecuteOn
+     * Should use Micronaut's blocking pool by default
+     * Used by Python load tester to make 100 concurrent requests
+     */
+    @Get("/load-test-blocking-endpoint")
+    fun loadTestBlockingEndpoint(): Map<String, String> {
+        val threadName = Thread.currentThread().name
+        val isVirtual = Thread.currentThread().isVirtual
+
+        // Simulate blocking I/O (JDBC query, file read, etc.)
+        Thread.sleep(1000)
+
+        return mapOf(
+            "thread" to threadName,
+            "is_virtual" to isVirtual.toString(),
+            "blocked_for_ms" to "1000",
+            "note" to "Non-suspend endpoint - should use blocking pool by default"
+        )
+    }
 }
