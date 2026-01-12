@@ -18,6 +18,7 @@ import sys
 import json
 import argparse
 import os
+import asyncio
 from urllib.request import urlopen, Request
 from urllib.error import URLError, HTTPError
 from datetime import datetime
@@ -51,6 +52,59 @@ def fetch_endpoint(base_url, path):
         return {"error": str(e)}
 
 
+async def fetch_endpoint_async(session, url):
+    """Fetch data from an endpoint asynchronously"""
+    try:
+        import aiohttp
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
+            data = await response.text()
+            return json.loads(data)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+async def load_test(base_url, endpoint, num_requests=100):
+    """Run a load test with concurrent async requests"""
+    try:
+        import aiohttp
+    except ImportError:
+        print(f"{Colors.RED}Error: aiohttp not installed. Install with: pip3 install aiohttp{Colors.ENDC}")
+        return {
+            "error": "aiohttp not installed",
+            "note": "Run: pip3 install aiohttp"
+        }
+
+    url = f"{base_url}{endpoint}"
+    start_time = datetime.now()
+
+    async with aiohttp.ClientSession() as session:
+        tasks = [fetch_endpoint_async(session, url) for _ in range(num_requests)]
+        results = await asyncio.gather(*tasks)
+
+    end_time = datetime.now()
+    elapsed_ms = (end_time - start_time).total_seconds() * 1000
+
+    # Analyze results
+    threads_seen = set()
+    errors = 0
+    for result in results:
+        if "error" in result:
+            errors += 1
+        elif "thread" in result:
+            threads_seen.add(result["thread"])
+
+    return {
+        "total_requests": num_requests,
+        "errors": errors,
+        "successful_requests": num_requests - errors,
+        "elapsed_ms": elapsed_ms,
+        "threads_used": len(threads_seen),
+        "thread_samples": sorted(list(threads_seen))[:5],
+        "expected_time_if_parallel": "~1000ms (all requests run concurrently)",
+        "expected_time_if_blocked": f"~{num_requests * 1000}ms (requests queue sequentially)"
+    }
+
+
 def print_header(text, color=Colors.BLUE):
     """Print a formatted header"""
     print(f"\n{color}{Colors.BOLD}{'=' * 80}{Colors.ENDC}")
@@ -76,8 +130,8 @@ def print_json_pretty(data, indent=2):
     print(json_str)
 
 
-def test_all_endpoints(host, port):
-    """Run all diagnostic tests and return results"""
+def test_diagnostic_endpoints(host, port):
+    """Run diagnostic tests (non-load tests)"""
     base_url = f"http://{host}:{port}/admin/dispatcher-diagnostics"
 
     print_header("MICRONAUT DISPATCHERS.IO DIAGNOSTIC TEST", Colors.MAGENTA)
@@ -85,19 +139,12 @@ def test_all_endpoints(host, port):
     print(f"Timestamp: {datetime.now().isoformat()}\n")
 
     tests = [
-        ("micronaut-io-executor", "Test 1: BASELINE - Micronaut IO executor"),
-        ("suspend-without-execute-on", "Test 2: Suspend without @ExecuteOn"),
-        ("execute-on-only", "Test 3a: @ExecuteOn(IO) only (no withContext)"),
-        ("execute-on-with-dispatcher-io", "Test 3b: @ExecuteOn(IO) + withContext"),
-        ("direct-comparison", "Test 4: Default vs IO (concurrent async)"),
-        ("io-parallelism-check", "Test 5: IO parallelism property test"),
-        ("stress-io-pool", "Test 6: Stress test (Dispatchers.IO)"),
-        ("vanilla-kotlin-baseline", "Test 7: BASELINE - Vanilla Kotlin (runBlocking)"),
-        ("execute-on-with-blocking", "Test 8a: @ExecuteOn(IO) with blocking operations"),
-        ("naive-suspend-blocking", "Test 8b: THE PROBLEM - Naive suspend + blocking"),
-        ("proper-micronaut-io", "Test 9: THE SOLUTION - Micronaut IO executor"),
-        ("vanilla-kotlin-stress", "Test 10: Vanilla Kotlin stress test"),
-        ("system-config", "Test 11: System configuration"),
+        ("system-config", "Test 1: System configuration"),
+        ("proper-micronaut-io", "Test 2 (BASELINE): Proper Micronaut IO usage"),
+        ("micronaut-io-executor", "Test 3 (BASELINE): Micronaut IO executor details"),
+        ("suspend-without-execute-on", "Test 4: Suspend without @ExecuteOn"),
+        ("execute-on-only", "Test 5a: @ExecuteOn only (no withContext)"),
+        ("execute-on-with-dispatchers-io", "Test 5b: @ExecuteOn + withContext"),
     ]
 
     results = {}
@@ -113,8 +160,21 @@ def test_all_endpoints(host, port):
             print_result("Status", f"ERROR - {data['error']}", is_error=True)
             continue
 
-        # Analyze specific tests
-        if endpoint == "micronaut-io-executor":
+        # Test 1: System config
+        if endpoint == "system-config":
+            print_json_pretty(data)
+
+        # Test 2: Proper Micronaut IO
+        elif endpoint == "proper-micronaut-io":
+            print_result("Note", data.get("note", ""))
+            print_result("Total operations", data.get("total_operations", ""))
+            print_result("Time (ms)", data.get("time_ms", ""))
+            print_result("Unique threads", data.get("unique_threads_used", ""))
+            print_result("Thread pattern", data.get("thread_pattern", ""))
+            print_result("Success", data.get("success", ""))
+
+        # Test 3: Micronaut IO executor
+        elif endpoint == "micronaut-io-executor":
             print_result("Executor class", data.get("executor_class", ""))
             print_result("Sample count", data.get("sample_count", ""))
             print_result("Unique threads", data.get("unique_threads", ""))
@@ -123,200 +183,183 @@ def test_all_endpoints(host, port):
                 print_result("Thread names", ", ".join(names[:3]) + ("..." if len(names) > 3 else ""))
             print_result("Note", data.get("note", ""))
 
+        # Test 4: Suspend without @ExecuteOn
         elif endpoint == "suspend-without-execute-on":
             print_result("Before thread", data.get("before_thread", ""))
             print_result("Inside thread", data.get("inside_thread", ""))
 
+        # Test 5a: @ExecuteOn only
         elif endpoint == "execute-on-only":
             print_result("Thread", data.get("thread", ""))
             print_result("Note", data.get("note", ""))
 
-        elif endpoint == "execute-on-with-dispatcher-io":
+        # Test 5b: @ExecuteOn + withContext
+        elif endpoint == "execute-on-with-dispatchers-io":
             print_result("Before thread", data.get("before_thread", ""))
             print_result("Inside thread", data.get("inside_thread", ""))
             print_result("Note", data.get("note", ""))
 
-        elif endpoint == "direct-comparison":
-            print_result("Default pattern", data.get("default_pattern", ""))
-            print_result("IO pattern", data.get("io_pattern", ""))
-            print_result("Same pool", data.get("same_pool", ""))
-            print_result("Shared threads", data.get("shared_thread_count", "0"))
-            print_result("Conclusion", data.get("conclusion", ""))
-            if data.get("default_samples"):
-                print_result("Default samples", data["default_samples"])
-            if data.get("io_samples"):
-                print_result("IO samples", data["io_samples"])
-
-        elif endpoint == "io-parallelism-check":
-            print_result("io.parallelism property", data.get("io_parallelism_property", "not set"))
-            print_result("Expected threads", data.get("expected_threads", "unknown"))
-            print_result("Actual unique threads", data.get("actual_unique_threads", "unknown"))
-            if data.get("thread_samples"):
-                print_result("Thread samples", ", ".join(data["thread_samples"][:3]) + "...")
-
-        elif endpoint == "stress-io-pool":
-            print_result("Total operations", data.get("total_operations", 0))
-            print_result("Time (ms)", data.get("time_ms", "unknown"))
-            print_result("Unique threads used", data.get("unique_threads_used", 0))
-            print_result("Note", data.get("note", ""))
-            all_threads = data.get("all_threads", "")
-            if all_threads:
-                thread_list = all_threads.split(", ")
-                print_result("Thread names", ", ".join(thread_list[:3]) + ("..." if len(thread_list) > 3 else ""))
-
-        elif endpoint == "vanilla-kotlin-baseline":
-            print_result("Note", data.get("note", ""))
-            print_result("Default pattern", data.get("default_pattern", ""))
-            print_result("IO pattern", data.get("io_pattern", ""))
-            print_result("Same pool", data.get("same_pool", ""))
-            print_result("Conclusion", data.get("conclusion", ""))
-            if data.get("default_samples"):
-                print_result("Default samples", data["default_samples"])
-            if data.get("io_samples"):
-                print_result("IO samples", data["io_samples"])
-
-        elif endpoint == "execute-on-with-blocking":
-            print_result("Note", data.get("note", ""))
-            print_result("Start thread", data.get("start_thread", ""))
-            print_result("Total operations", data.get("total_operations", 0))
-            print_result("Time (ms)", data.get("time_ms", "unknown"))
-            print_result("Unique threads used", data.get("unique_threads_used", 0))
-            print_result("Blocked event loop?", data.get("blocked_event_loop", ""))
-            verdict = data.get("verdict", "")
-            if "DANGER" in verdict:
-                print_result("VERDICT", verdict, is_error=True)
-            elif "SAFE" in verdict:
-                print_result("VERDICT", verdict)
-            else:
-                print_result("VERDICT", verdict)
-
-        elif endpoint == "naive-suspend-blocking":
-            print_result("Note", data.get("note", ""))
-            print_result("Total operations", data.get("total_operations", 0))
-            print_result("Time (ms)", data.get("time_ms", "unknown"))
-            print_result("Unique threads used", data.get("unique_threads_used", 0))
-            print_result("Thread pattern", data.get("thread_pattern", ""))
-            warning = data.get("warning", "")
-            if "BLOCKING" in warning:
-                print_result("WARNING", warning, is_error=True)
-            else:
-                print_result("Result", warning)
-
-        elif endpoint == "proper-micronaut-io":
-            print_result("Note", data.get("note", ""))
-            print_result("Total operations", data.get("total_operations", 0))
-            print_result("Time (ms)", data.get("time_ms", "unknown"))
-            print_result("Unique threads used", data.get("unique_threads_used", 0))
-            print_result("Thread pattern", data.get("thread_pattern", ""))
-            print_result("Success", data.get("success", ""))
-
-        elif endpoint == "vanilla-kotlin-stress":
-            print_result("Note", data.get("note", ""))
-            print_result("Total operations", data.get("total_operations", 0))
-            print_result("Time (ms)", data.get("time_ms", "unknown"))
-            print_result("Unique threads used", data.get("unique_threads_used", 0))
-            print_result("Thread pattern", data.get("thread_pattern", ""))
-            if data.get("all_threads"):
-                print_result("Thread samples", data["all_threads"])
-
         else:
-            # For other tests, just show the raw data
             print_json_pretty(data)
 
     return results
 
 
-def generate_summary(results):
+async def test_load_endpoints(host, port):
+    """Run load tests"""
+    base_url = f"http://{host}:{port}/admin/dispatcher-diagnostics"
+
+    print_header("LOAD TEST - Event Loop Blocking Detection", Colors.YELLOW)
+    print(f"Testing with 100 concurrent async requests...")
+    print(f"Each request blocks for 1000ms (Thread.sleep)")
+    print(f"If parallel: ~1000ms total")
+    print(f"If blocked/queued: ~100000ms total\n")
+
+    load_tests = [
+        ("load-test-no-execute-on", "Test 6 (LOAD TEST): WITHOUT @ExecuteOn"),
+        ("load-test-with-execute-on", "Test 7 (LOAD TEST): WITH @ExecuteOn"),
+    ]
+
+    results = {}
+
+    for endpoint, description in load_tests:
+        print_subheader(description)
+        print(f"Endpoint: {Colors.CYAN}{endpoint}{Colors.ENDC}")
+        print(f"Running 100 concurrent async requests...")
+
+        data = await load_test(base_url, f"/{endpoint}", num_requests=100)
+        results[endpoint] = data
+
+        if "error" in data:
+            print_result("Status", f"ERROR - {data['error']}", is_error=True)
+            print_result("Note", data.get("note", ""), is_error=True)
+            continue
+
+        total = data.get("total_requests", 0)
+        elapsed = data.get("elapsed_ms", 0)
+        threads = data.get("threads_used", 0)
+        errors = data.get("errors", 0)
+
+        print_result("Total requests", total)
+        print_result("Successful", data.get("successful_requests", 0))
+        print_result("Errors", errors)
+        print_result("Elapsed time (ms)", f"{elapsed:.1f}")
+        print_result("Unique threads", threads)
+
+        if data.get("thread_samples"):
+            print_result("Thread samples", ", ".join(data["thread_samples"]))
+
+        # Analysis
+        if elapsed < 2000:
+            print_result("VERDICT", f"PARALLEL - All requests ran concurrently ({elapsed:.0f}ms)", is_error=False)
+        elif elapsed > 50000:
+            print_result("VERDICT", f"BLOCKED - Requests queued sequentially ({elapsed:.0f}ms)", is_error=True)
+        else:
+            print_result("VERDICT", f"PARTIALLY PARALLEL - Some queuing occurred ({elapsed:.0f}ms)", is_error=False)
+
+    return results
+
+
+def generate_summary(diagnostic_results, load_results):
     """Generate a summary of test results"""
-    print_header("SUMMARY", Colors.RED)
-
-    # Test 1: Thread names observed
-    test1 = results.get("suspend-without-execute-on", {})
-    print(f"{Colors.BOLD}withContext(Dispatchers.IO) thread name:{Colors.ENDC}")
-    print(f"  {test1.get('inside_thread', 'unknown')}")
-
-    # Test 3a: Does @ExecuteOn work?
-    test3a = results.get("execute-on-only", {})
-    if test3a:
-        print(f"\n{Colors.BOLD}@ExecuteOn(IO) without withContext:{Colors.ENDC}")
-        print(f"  Thread: {test3a.get('thread', 'unknown')}")
-
-    # Test 3b: @ExecuteOn + withContext
-    test3b = results.get("execute-on-with-dispatcher-io", {})
-    if test3b:
-        print(f"\n{Colors.BOLD}@ExecuteOn(IO) + withContext(Dispatchers.IO):{Colors.ENDC}")
-        print(f"  Before: {test3b.get('before_thread', 'unknown')}")
-        print(f"  Inside: {test3b.get('inside_thread', 'unknown')}")
-
-    # Test 4: Direct comparison
-    comparison = results.get("direct-comparison", {})
-    if comparison:
-        print(f"\n{Colors.BOLD}Direct comparison (10 operations each):{Colors.ENDC}")
-        print(f"  Default pattern: {comparison.get('default_pattern', 'unknown')}")
-        print(f"  IO pattern: {comparison.get('io_pattern', 'unknown')}")
-        print(f"  Same pool: {comparison.get('same_pool', 'unknown')}")
-        shared_count = comparison.get("shared_thread_count", "0")
-        if int(shared_count) > 0:
-            print(f"  Shared threads: {shared_count} threads overlap")
-        print(f"  Conclusion: {comparison.get('conclusion', 'unknown')}")
-
-    # Test 4: IO parallelism check
-    parallelism_check = results.get("io-parallelism-check", {})
-    if parallelism_check:
-        print(f"\n{Colors.BOLD}IO parallelism configuration:{Colors.ENDC}")
-        print(f"  Property value: {parallelism_check.get('io_parallelism_property', 'not set')}")
-        print(f"  Expected threads: {parallelism_check.get('expected_threads', 'unknown')}")
-        print(f"  Actual threads: {parallelism_check.get('actual_unique_threads', 'unknown')}")
-
-    # Test 6: Micronaut stress test results
-    stress_test = results.get("stress-io-pool", {})
-    print(f"\n{Colors.BOLD}Micronaut Stress Test (100 concurrent operations with async):{Colors.ENDC}")
-    print(f"  Time: {stress_test.get('time_ms', 'unknown')} ms")
-    print(f"  Unique threads: {stress_test.get('unique_threads_used', 'unknown')}")
-    all_threads = stress_test.get("all_threads", "")
-    if all_threads:
-        thread_list = all_threads.split(", ")
-        print(f"  Thread names: {', '.join(thread_list[:3])}...")
-
-    # Test 8: Vanilla Kotlin stress test results
-    vanilla_stress = results.get("vanilla-kotlin-stress", {})
-    if vanilla_stress:
-        print(f"\n{Colors.BOLD}Vanilla Kotlin Stress Test (100 concurrent operations with async):{Colors.ENDC}")
-        print(f"  Time: {vanilla_stress.get('time_ms', 'unknown')} ms")
-        print(f"  Unique threads: {vanilla_stress.get('unique_threads_used', 'unknown')}")
-        print(f"  Thread pattern: {vanilla_stress.get('thread_pattern', 'unknown')}")
-
-    # Baseline: Micronaut IO executor
-    micronaut_io = results.get("micronaut-io-executor", {})
-    if micronaut_io:
-        mn_threads = micronaut_io.get("thread_names", [])
-        print(f"\n{Colors.BOLD}BASELINE - Micronaut IO executor (20 operations):{Colors.ENDC}")
-        print(f"  Executor class: {micronaut_io.get('executor_class', 'unknown')}")
-        print(f"  Unique threads: {micronaut_io.get('unique_threads', 'unknown')}")
-        if mn_threads:
-            print(f"  Thread names: {', '.join(mn_threads[:3])}...")
-
-    # Baseline: Vanilla Kotlin
-    vanilla = results.get("vanilla-kotlin-baseline", {})
-    if vanilla:
-        print(f"\n{Colors.BOLD}BASELINE - Vanilla Kotlin (runBlocking):{Colors.ENDC}")
-        print(f"  Default pattern: {vanilla.get('default_pattern', 'unknown')}")
-        print(f"  IO pattern: {vanilla.get('io_pattern', 'unknown')}")
-        print(f"  Conclusion: {vanilla.get('conclusion', 'unknown')}")
+    print_header("SUMMARY", Colors.MAGENTA)
 
     # Configuration
-    all_dispatchers = results.get("all-dispatchers", {})
-    system_config = results.get("system-config", {})
+    system_config = diagnostic_results.get("system-config", {})
     system_cpu_cores = os.cpu_count() or "unknown"
     jvm_cpu_cores = system_config.get('available_processors', 'unknown')
 
-    print(f"\n{Colors.BOLD}Configuration:{Colors.ENDC}")
-    print(f"  Java version: {all_dispatchers.get('java_version', system_config.get('java.version', 'unknown'))}")
+    print(f"{Colors.BOLD}Test 1 - System Configuration:{Colors.ENDC}")
+    print(f"  Java version: {system_config.get('java.version', 'unknown')}")
     print(f"  System CPU cores: {system_cpu_cores}")
     print(f"  JVM available processors: {jvm_cpu_cores}")
-    print(f"  IO parallelism: {all_dispatchers.get('kotlinx_coroutines_io_parallelism', 'not set')}")
+
+    # Baseline results
+    test2 = diagnostic_results.get("proper-micronaut-io", {})
+    print(f"\n{Colors.BOLD}Test 2 - Proper Micronaut IO (100 concurrent ops):{Colors.ENDC}")
+    print(f"  Time: {test2.get('time_ms', 'unknown')} ms")
+    print(f"  Threads: {test2.get('unique_threads_used', 'unknown')}")
+    print(f"  Pattern: {test2.get('thread_pattern', 'unknown')}")
+
+    test3 = diagnostic_results.get("micronaut-io-executor", {})
+    print(f"\n{Colors.BOLD}Test 3 - Micronaut IO executor threads:{Colors.ENDC}")
+    print(f"  Class: {test3.get('executor_class', 'unknown')}")
+    print(f"  Unique threads: {test3.get('unique_threads', 'unknown')}")
+
+    # @ExecuteOn tests
+    test5a = diagnostic_results.get("execute-on-only", {})
+    if test5a:
+        print(f"\n{Colors.BOLD}Test 5a - @ExecuteOn only:{Colors.ENDC}")
+        print(f"  Thread: {test5a.get('thread', 'unknown')}")
+        thread = test5a.get('thread', '')
+        if 'io-executor' in thread:
+            print(f"  {Colors.GREEN}✓ @ExecuteOn works - on IO executor{Colors.ENDC}")
+        elif 'eventLoop' in thread:
+            print(f"  {Colors.RED}✗ @ExecuteOn IGNORED - still on event loop{Colors.ENDC}")
+        else:
+            print(f"  {Colors.YELLOW}? @ExecuteOn unclear - on {thread}{Colors.ENDC}")
+
+    # Load test results
+    test6 = load_results.get("load-test-no-execute-on", {})
+    test7 = load_results.get("load-test-with-execute-on", {})
+
+    print(f"\n{Colors.BOLD}Load Test Results (100 concurrent requests, 1000ms blocking each):{Colors.ENDC}")
+
+    if test6:
+        elapsed6 = test6.get('elapsed_ms', 0)
+        print(f"\n  Test 6 - WITHOUT @ExecuteOn:")
+        print(f"    Time: {elapsed6:.0f}ms")
+        print(f"    Threads: {test6.get('threads_used', 'unknown')}")
+        if elapsed6 < 2000:
+            print(f"    {Colors.GREEN}✓ PARALLEL - No event loop blocking{Colors.ENDC}")
+        elif elapsed6 > 50000:
+            print(f"    {Colors.RED}✗ BLOCKED - Event loop is blocked!{Colors.ENDC}")
+        else:
+            print(f"    {Colors.YELLOW}⚠ PARTIAL - Some queuing{Colors.ENDC}")
+
+    if test7:
+        elapsed7 = test7.get('elapsed_ms', 0)
+        print(f"\n  Test 7 - WITH @ExecuteOn:")
+        print(f"    Time: {elapsed7:.0f}ms")
+        print(f"    Threads: {test7.get('threads_used', 'unknown')}")
+        if elapsed7 < 2000:
+            print(f"    {Colors.GREEN}✓ PARALLEL - Protected from blocking{Colors.ENDC}")
+        elif elapsed7 > 50000:
+            print(f"    {Colors.RED}✗ BLOCKED - @ExecuteOn didn't protect!{Colors.ENDC}")
+        else:
+            print(f"    {Colors.YELLOW}⚠ PARTIAL - Some queuing{Colors.ENDC}")
 
     print()
+
+
+async def main_async(args):
+    """Async main function"""
+    # Run diagnostic tests
+    diagnostic_results = test_diagnostic_endpoints(args.host, args.port)
+
+    # Run load tests
+    load_results = await test_load_endpoints(args.host, args.port)
+
+    if args.json:
+        print(json.dumps({
+            "diagnostic": diagnostic_results,
+            "load": load_results
+        }, indent=2))
+    else:
+        generate_summary(diagnostic_results, load_results)
+
+    if args.output:
+        with open(args.output, 'w') as f:
+            json.dump({
+                "timestamp": datetime.now().isoformat(),
+                "host": args.host,
+                "port": args.port,
+                "diagnostic_results": diagnostic_results,
+                "load_results": load_results
+            }, f, indent=2)
+        print(f"\n{Colors.GREEN}Results saved to: {args.output}{Colors.ENDC}")
+
+    return 0
 
 
 def main():
@@ -333,25 +376,7 @@ def main():
     args = parser.parse_args()
 
     try:
-        results = test_all_endpoints(args.host, args.port)
-
-        if args.json:
-            print(json.dumps(results, indent=2))
-        else:
-            generate_summary(results)
-
-        if args.output:
-            with open(args.output, 'w') as f:
-                json.dump({
-                    "timestamp": datetime.now().isoformat(),
-                    "host": args.host,
-                    "port": args.port,
-                    "results": results
-                }, f, indent=2)
-            print(f"\n{Colors.GREEN}Results saved to: {args.output}{Colors.ENDC}")
-
-        return 0
-
+        return asyncio.run(main_async(args))
     except KeyboardInterrupt:
         print(f"\n\n{Colors.YELLOW}Test interrupted by user{Colors.ENDC}")
         return 130
